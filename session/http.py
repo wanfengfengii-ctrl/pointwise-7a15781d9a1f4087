@@ -12,12 +12,19 @@ from close.report_store import initialize_reports
 from close.seal import seal_round
 from listen.inbox import initialize_inbox
 from listen.intake import receive_packet
-from listen.monitor_mix import submit_listen
+from listen.monitor_mix import PendingListen, submit_listen
 from listen.receipts import initialize_receipts, read_receipt
+from listen.seat_retakes import RetakeRejected, initialize_seat_retakes
 from release.issue import initialize_publisher_store, issue_packets
+from release.retake_store import initialize_retake_store
 from release.retrieval import find_beat_packets, find_issue_receipt, get_issued_packet
 from session.format_policy import RadioError
 from session.opening import load_round, open_round
+from session.policy_config import initialize_policy_store
+from session.retakes import (
+    accept_request, read_publisher_packet, read_seat_result,
+    request_retake, reserve_request,
+)
 from session.state_store import connect_store, encode_json, initialize_session_store, read_round, write_transaction
 from source.intake import find_utterance, register_utterance
 from source.route_assignment import assign_route, read_route_assignments
@@ -44,6 +51,11 @@ ROUTES = {
     ('POST', '/receive'): (SEAT, receive_packet),
     ('POST', '/listen'): (SEAT, submit_listen),
     ('GET', '/receipt'): (SEAT, read_receipt),
+    ('POST', '/retakes'): (PUBLISHER_WITH_CONFIG, request_retake),
+    ('POST', '/retakes/reserve'): (SEAT, reserve_request),
+    ('POST', '/retakes/accept'): (SEAT, accept_request),
+    ('GET', '/retakes'): (SEAT, read_seat_result),
+    ('GET', '/retake-packet'): (PUBLISHER_WITH_CONFIG, read_publisher_packet),
     ('POST', '/seal'): (SEAT, seal_round),
     ('GET', '/report'): (SEAT, read_report),
 }
@@ -74,7 +86,7 @@ def _initialize_sample(seats_db, publisher_db):
                 assign_route(publisher_db, seats_db, round_id=round_id, **coverage)
 
 
-def initialize_project(state_dir, *, sample=False):
+def initialize_project(state_dir, *, sample=False, policy=None):
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -85,7 +97,14 @@ def initialize_project(state_dir, *, sample=False):
             initialize_inbox(seats_db)
             initialize_receipts(seats_db)
             initialize_reports(seats_db)
+            initialize_seat_retakes(seats_db)
+            initialize_policy_store(seats_db)
+            if policy is not None:
+                from session.policy_config import set_policy
+                set_policy(seats_db, policy)
         initialize_publisher_store(publisher_db)
+        with write_transaction(publisher_db):
+            initialize_retake_store(publisher_db)
         if sample:
             _initialize_sample(seats_db, publisher_db)
 
@@ -153,7 +172,10 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
                 stack.enter_context(closing(connect_store(self.server.store_paths[store])))
                 for store in stores
             ]
-            result = action(*databases, **parameters)
+            try:
+                result = action(*databases, **parameters)
+            except TypeError as error:
+                raise RadioError('invalid_parameters', str(error), 400) from error
         if result is None:
             raise RadioError('not_found', 'requested record does not exist', 404)
         return result
@@ -162,6 +184,9 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
         status = 200
         try:
             document = self._dispatch(method)
+        except (PendingListen, RetakeRejected) as error:
+            status = error.status
+            document = error.document
         except RadioError as error:
             status = error.status
             document = {'error': error.code, 'message': str(error)}
@@ -200,6 +225,7 @@ def main(argv=None):
     init = commands.add_parser('init', help='initialize the rehearsal databases')
     init.add_argument('--state', required=True)
     init.add_argument('--sample', action='store_true')
+    init.add_argument('--policy', choices=('reserve', 'on_arrival'))
     serve = commands.add_parser('serve', help='start the loopback HTTP service')
     serve.add_argument('--state', required=True)
     serve.add_argument('--port', type=int, default=8080)
@@ -207,7 +233,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'init':
-            initialize_project(args.state, sample=args.sample)
+            initialize_project(args.state, sample=args.sample, policy=args.policy)
             return
         if not 0 <= args.port <= 65535:
             parser.error('port must be within 0–65535')

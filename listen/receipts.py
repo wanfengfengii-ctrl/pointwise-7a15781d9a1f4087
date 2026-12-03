@@ -16,12 +16,16 @@ def initialize_receipts(db):
             mute TEXT NOT NULL,
             samples TEXT NOT NULL,
             origins TEXT NOT NULL,
+            retake TEXT,
             UNIQUE (seat, request_id)
         )
     ''')
     db.execute('''
         CREATE INDEX IF NOT EXISTS listen_receipts_round ON listen_receipts(round_id, sequence)
     ''')
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(listen_receipts)')}
+    if 'retake' not in columns:
+        db.execute('ALTER TABLE listen_receipts ADD COLUMN retake TEXT')
 
 
 def normalize_request(context, beat, mute, request_id):
@@ -37,6 +41,10 @@ def _decode_receipt(row):
     receipt = dict(row)
     for field in ('mute', 'samples', 'origins'):
         receipt[field] = json.loads(receipt[field])
+    if receipt.get('retake') is not None:
+        receipt['retake'] = json.loads(receipt['retake'])
+    else:
+        receipt.pop('retake', None)
     receipt['status'] = 'played'
     return receipt
 
@@ -50,14 +58,15 @@ def find_receipt(db, seat, request_id):
     return None if row is None else _decode_receipt(row)
 
 
-def store_first_receipt(db, seat, round_id, request, samples, origins):
+def store_first_receipt(db, seat, round_id, request, samples, origins, retake=None):
     request_id = request['request_id']
     db.execute('''
-        INSERT INTO listen_receipts (seat, round_id, request_id, beat, mute, samples, origins)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO listen_receipts (seat, round_id, request_id, beat, mute, samples, origins, retake)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         seat, round_id, request_id, request['beat'], encode_json(request['mute']),
         encode_json(samples), encode_json(origins),
+        None if retake is None else encode_json(retake),
     ))
     return find_receipt(db, seat, request_id)
 

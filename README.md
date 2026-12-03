@@ -43,6 +43,11 @@ POST 使用 JSON 对象及 `Content-Type: application/json`，GET 使用 URL 查
 | POST `/receive` | `seat`, `packet` 为发行响应中的一个完整路件 | `status: received` 及席位、拍位、路别和路件号 |
 | POST `/listen` | `seat`, `beat`, `request_id`, `mute` 说话人数组 | `status: played` 的固定原执，或 `status: waiting` |
 | GET `/receipt` | `seat`, `request_id` | 该席固定原执 |
+| POST `/retakes` | `retake_id`, `round_id`, `seat`, `beat`, `issue_id`, `original`, `replacement` | `status: issued`、统一 `policy` 和固定改读件 `packet` |
+| POST `/retakes/reserve` | 同 `/retakes` 申请字段（仅 reserve 口径） | `status: reserved` 的保留回执 |
+| POST `/retakes/accept` | `seat`, `packet` 为完整改读件 | `status: applied`，或旧读已首听时 409 `status: rejected` |
+| GET `/retakes` | `seat`, `retake_id` | 席端已知的 `retake_id`、`policy`、`status` |
+| GET `/retake-packet` | `retake_id` | 发行端固定件 `packet`、`policy` 与当前办理状态 |
 | POST `/seal` | `round_id`, `report_id` | `status: sealed` 的固定班报 |
 | GET `/report` | `report_id` | 固定班报 |
 
@@ -51,6 +56,14 @@ POST 使用 JSON 对象及 `Content-Type: application/json`，GET 使用 URL 查
 V1 路件记录 `version`, `packet_id`, `issue_id`, `round_id`, `beat`, `route`, `length`, `utterances`。每条原声带任次、说话人和整数采样。路件号由除自身外的正文确定，供席端检查固定内容，此约定用于本地演练的来件内容核对。并存副本须同发行，每个重叠任次的说话人与采样须一致。同一件可重复点收。
 
 每个采样位置对入选任次求整数和，最后将和截幅至 −10 到 10。任次重复须按身份合并，采样相等的不同任次仍各计一次。仅两路实际均收到同一任次时才优先采用主路。`origins` 按任次排序，逐条保存 `utterance`, `speaker`, `route`。有件但静音后无入选任次时，提交等长零块和空出处。无件时返回 `waiting`，原号仍可续办。原执含本场、本席、拍位、原号、规范静音集合、`samples`, `origins` 和实际提交 `sequence`。静音集合顺序及重复项不影响同参复领。班报的 `playback` 依提交序保存各笔的 `sequence`, `seat`, `beat`, `request_id`, `samples`, `origins`；有正式原执才可收场。已签报告和关闭状态同事务提交。
+
+## 定席改读
+
+一场的一个指定席拍只办一次改读，业务细则见 `RETAKES.md`。补录必须是同拍同说话人、预登但未编入该发行任一路的另一条原声；旧任次须属于该发行的任一路。全服务公布唯一口径 `policy`，取值 `reserve` 或 `on_arrival`，由 `init --policy` 写入席端配置，缺省为 `on_arrival`。改读件为 V2 固定对象，绑定改读号、场、席、拍、原发行、两任次、说话人和补录样值，件号沿用除自身外正文的哈希约定。
+
+`POST /retakes` 在发行端冻结固定件并回执，同时在席端登记一条待裁决记录；同号同参复领原回执。reserve 口径可先 `POST /retakes/reserve` 停用旧读，装妥前会用旧读的 `/listen` 返回 HTTP 202 `status: pending` 且不签正式首执，到件后以原请求号续办；不涉及旧读的返听与无件 `waiting` 不受影响。on_arrival 口径装妥前照常返听，一旦正式首执的 `origins` 实际用过旧读，`POST /retakes/accept` 即以 HTTP 409 判 `rejected`，原读保持可用。装妥（`applied`）后，仅当次实收、静音和原去重口径选中旧任次时才替换为补录样值，首执与班报对应条目附 `retake` 对象，其中 `packet_id` 指向当次选中旧任次的原实收路件；旧任次未入选时照常出声且不附改读出处，迟到原路件同样执行改读。
+
+席端凭同发行任一路件的实收依据即可断源裁决，发行端离线时出件和 `/retake-packet` 复领返回 503，席端各 GET 与装妥不依赖发行库。`GET /retakes` 只查席端结果（`reserved`、`applied`、`rejected`，无结果 404），`GET /retake-packet` 查发行端固定件并标注 `pending`/席端已知状态，两者均无副作用。成功保留、装妥、出件或失格后的同号同参请求在失答、重开乃至封报后都可复领；封报后不再新办改读或返听。串席串件、申请失格、同号异参或同席拍重复办理返回 409，坏件不改变已办理结果。
 
 错误响应为 `{"error": "错误码", "message": "说明"}`。400 表示请求形状或 JSON 无效。422 表示参数、外场来件或覆盖引用不合规。404 表示未知场次、席位、拍位或原号。409 表示同号异参、冻结、冲突副本、缺少发行覆盖、不可收场或已关闭的新返听。503 表示发行入口离线。500 表示存储操作失败。使用 `--publisher-offline` 启动时，席端读写与发行库无关。
 

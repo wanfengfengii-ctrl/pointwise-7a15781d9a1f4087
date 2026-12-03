@@ -157,7 +157,7 @@ def main():
         campaigns = ((baseline,),) if args.target is None else ((late_route, args.target), (in_transit, args.target))
         for run, *parameters in campaigns:
             state = root / run.__name__
-            initialize_project(state)
+            initialize_project(state, policy=args.target)
             result = run(state, *parameters)
             print(json.dumps({'case': run.__name__, **result}, ensure_ascii=False))
 
