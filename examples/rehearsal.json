@@ -1,0 +1,16 @@
+{
+  "round": {
+    "round_id": "heting-evening",
+    "seats": ["desk-evening"],
+    "speakers": ["J", "K"],
+    "beats": {"opening": 1}
+  },
+  "originals": [
+    {"beat": "opening", "utterance": "J1", "speaker": "J", "samples": [6]},
+    {"beat": "opening", "utterance": "K1", "speaker": "K", "samples": [6]}
+  ],
+  "coverage": [
+    {"beat": "opening", "route": "main", "utterances": ["J1", "K1"]},
+    {"beat": "opening", "route": "backup", "utterances": ["J1"]}
+  ]
+}

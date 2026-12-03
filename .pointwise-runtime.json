@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "kind": "api",
+  "setup": [["python3", "-B", "-m", "session.http", "init", "--state", ".pointwise-radio-state", "--sample"]],
+  "start": ["sh", "-c", "test \"$1\" = 127.0.0.1 && exec python3 -B -m session.http serve --state .pointwise-radio-state --port \"$2\"", "sh", "${POINTWISE_HOST}", "${POINTWISE_PORT}"],
+  "readiness_path": "/round?round_id=heting-evening",
+  "verify": ["python3", "-B", "check_project.py"],
+  "demo": ["python3", "-B", "-m", "examples.demo"]
+}
